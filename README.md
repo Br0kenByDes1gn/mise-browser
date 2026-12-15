@@ -47,8 +47,14 @@ browser = "https://github.com/Br0kenByDes1gn/mise-browser"
 ```toml
 # .mise.toml
 [env]
-_.browser = { browser = "flatpak:com.google.Chrome", profile = "expert.micro1.ai" }
+_.browser = { browser = "flatpak:com.google.Chrome", profile = "work" }
 ```
+
+`profile` is the Chrome profile's **display name** — the name shown in the profile picker
+(avatar icon in the toolbar) or at `chrome://settings/manageProfile`, e.g. `Work` or `Personal`.
+It is not the profile directory (`Default`, `Profile 3`); the plugin resolves the name to the
+directory from the browser's `Local State`. The profile must already exist — create it in
+Chrome via the profile picker → **Add**.
 
 Shorthand (no profile):
 
@@ -81,14 +87,14 @@ it through a `[env]` table, `_.file`, `_.source`, or exported shell vars:
 ```toml
 [env]
 MISE_BROWSER = "flatpak:com.google.Chrome"
-MISE_BROWSER_PROFILE = "expert.micro1.ai"
+MISE_BROWSER_PROFILE = "work"
 _.browser = {}   # activates the shim; picks up the vars above
 ```
 
 ```sh
 # config/project.env, loaded with _.file = "config/project.env"
 MISE_BROWSER=flatpak:com.google.Chrome
-MISE_BROWSER_PROFILE=expert.micro1.ai
+MISE_BROWSER_PROFILE=work
 ```
 
 Define the vars **before** the `_.browser` directive — hooks see the env built so far.
