@@ -29,16 +29,20 @@ jobs:
           bash -n bin/mise-browser-wrapper
           bash -n bin-darwin/open
 
-      - name: Fixture Local State
+      - name: Fixture profile state
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
-            dir="$HOME/Library/Application Support/Google/Chrome"
+            chrome_dir="$HOME/Library/Application Support/Google/Chrome"
+            ff_dir="$HOME/Library/Application Support/Firefox"
           else
-            dir="$HOME/.var/app/com.google.Chrome/config/google-chrome"
+            chrome_dir="$HOME/.var/app/com.google.Chrome/config/google-chrome"
+            ff_dir="$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox"
           fi
-          mkdir -p "$dir"
+          mkdir -p "$chrome_dir" "$ff_dir"
           printf '{"profile":{"info_cache":{"Profile 7":{"name":"ci-test-profile"}}}}' \
-            > "$dir/Local State"
+            > "$chrome_dir/Local State"
+          printf '[Profile0]\nName=ci-firefox-profile\nIsRelative=1\nPath=ci-firefox-profile\n\n[General]\nStartWithLastProfile=1\nVersion=2\n' \
+            > "$ff_dir/profiles.ini"
 
       - name: Assert env exports
         run: |
@@ -55,6 +59,41 @@ jobs:
           grep -q "export MISE_BROWSER_PROFILE_DIR='Profile 7'" env.out
           grep -q "MISE_BROWSER_PROJECT_ROOT=$RUNNER_TEMP/mb-ci" env.out
           mise exec -- which mise-browser-wrapper
+
+      - name: Assert Firefox env exports
+        run: |
+          mkdir -p "$RUNNER_TEMP/mb-ff" && cd "$RUNNER_TEMP/mb-ff"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            spec='/Applications/Firefox.app/Contents/MacOS/firefox'
+          else
+            spec='flatpak:org.mozilla.firefox'
+          fi
+          printf '[env]\n_.browser = { browser = "%s", profile = "ci-firefox-profile" }\n' "$spec" > mise.toml
+          mise trust
+          mise env -s bash > env.out
+          grep -q 'export BROWSER=mise-browser-wrapper' env.out
+          grep -q "export MISE_BROWSER_ENGINE=firefox" env.out
+          if grep -q 'MISE_BROWSER_PROFILE_ERROR' env.out; then
+            echo "firefox profile should have resolved" >&2
+            exit 1
+          fi
+
+      - name: Assert Firefox bad profile defers to open time
+        run: |
+          mkdir -p "$RUNNER_TEMP/mb-ff-bad" && cd "$RUNNER_TEMP/mb-ff-bad"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            spec='/Applications/Firefox.app/Contents/MacOS/firefox'
+          else
+            spec='flatpak:org.mozilla.firefox'
+          fi
+          printf '[env]\n_.browser = { browser = "%s", profile = "no-such-profile" }\n' "$spec" > mise.toml
+          mise trust
+          mise env -s bash > env.out
+          grep -q 'MISE_BROWSER_PROFILE_ERROR' env.out
+          if mise exec -- mise-browser-wrapper https://example.com; then
+            echo "wrapper should have failed for a bad profile" >&2
+            exit 1
+          fi
 
       - name: Assert bad profile defers to open time
         run: |

@@ -22,25 +22,35 @@ if [[ -n "${MISE_BROWSER_PROFILE_ERROR:-}" ]]; then
   exit 1
 fi
 
+# Engine defaults to chrome for configs set without the plugin hook.
+engine="${MISE_BROWSER_ENGINE:-chrome}"
+
+browser_args=()
+case "$engine" in
+  firefox)
+    if [[ -n "${MISE_BROWSER_PROFILE:-}" ]]; then
+      browser_args+=(-P "$MISE_BROWSER_PROFILE")
+    fi ;;
+  *)
+    if [[ -n "${MISE_BROWSER_PROFILE_DIR:-}" ]]; then
+      browser_args+=(--profile-directory="$MISE_BROWSER_PROFILE_DIR")
+    fi ;;
+esac
+
 case "$spec" in
   flatpak:*)
     if [[ "$(uname -s)" != Linux ]]; then
       echo "mise-browser-wrapper: flatpak specs are Linux-only" >&2
       exit 1
     fi ;;
-  *)
-    if [[ -n "${MISE_BROWSER_PROFILE_DIR:-}" ]]; then
-      exec "$spec" --profile-directory="$MISE_BROWSER_PROFILE_DIR" "$@"
-    fi
-    exec "$spec" "$@" ;;
+  *) exec "$spec" ${browser_args[@]+"${browser_args[@]}"} "$@" ;;
 esac
 
 flatpak_app="${spec#flatpak:}"
-
-chrome_args=()
-if [[ -n "${MISE_BROWSER_PROFILE_DIR:-}" ]]; then
-  chrome_args+=(--profile-directory="$MISE_BROWSER_PROFILE_DIR")
-fi
+case "$engine" in
+  firefox) flatpak_bin=/app/bin/firefox ;;
+  *) flatpak_bin=/app/bin/chrome ;;
+esac
 
 workspace_root="${MISE_BROWSER_PROJECT_ROOT:-$PWD}"
 
@@ -53,15 +63,15 @@ for arg in "$@"; do
       if [[ -e "$path" ]]; then
         locals+=("$(realpath -- "$path")")
       else
-        chrome_args+=("$arg")
+        browser_args+=("$arg")
       fi ;;
     http://*|https://*|mailto:*)
-      chrome_args+=("$arg") ;;
+      browser_args+=("$arg") ;;
     *)
       if [[ -e "$arg" ]]; then
         locals+=("$(realpath -- "$arg")")
       else
-        chrome_args+=("$arg")
+        browser_args+=("$arg")
       fi ;;
   esac
 done
@@ -79,8 +89,8 @@ if (( ${#locals[@]} == 1 )); then
   setsid /usr/bin/flatpak run \
     --branch=stable --arch=x86_64 --command=sh \
     --file-forwarding "$flatpak_app" \
-    -c 'p=${1#file://}; shift; rel="$1"; shift; exec /app/bin/chrome "$@" "file://$p/$rel"' \
-    _ @@ "$share_root" @@ "$rel" ${chrome_args[@]+"${chrome_args[@]}"} \
+    -c 'bin="$1"; shift; p=${1#file://}; shift; rel="$1"; shift; exec "$bin" "$@" "file://$p/$rel"' \
+    _ "$flatpak_bin" @@ "$share_root" @@ "$rel" ${browser_args[@]+"${browser_args[@]}"} \
     >/dev/null 2>&1 &
 else
   forwarded=()
@@ -89,7 +99,7 @@ else
   done
 
   setsid /usr/bin/flatpak run \
-    --branch=stable --arch=x86_64 --command=/app/bin/chrome \
-    --file-forwarding "$flatpak_app" ${chrome_args[@]+"${chrome_args[@]}"} ${forwarded[@]+"${forwarded[@]}"} \
+    --branch=stable --arch=x86_64 --command="$flatpak_bin" \
+    --file-forwarding "$flatpak_app" ${browser_args[@]+"${browser_args[@]}"} ${forwarded[@]+"${forwarded[@]}"} \
     >/dev/null 2>&1 &
 fi

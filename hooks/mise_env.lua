@@ -1,11 +1,31 @@
 local file = require("file")
 local json = require("json")
 
+local function engine(spec)
+	local app = spec:match("^flatpak:(.+)$")
+	if app then
+		if app == "com.google.Chrome" then
+			return "chrome"
+		end
+		if app == "org.mozilla.firefox" then
+			return "firefox"
+		end
+		return nil
+	end
+	local base = (spec:match("([^/\\]+)$") or spec):lower()
+	if base:find("chrome", 1, true) then
+		return "chrome"
+	end
+	if base:find("firefox", 1, true) then
+		return "firefox"
+	end
+	return nil
+end
+
 -- Resolve a Chrome profile display name to its profile directory key using
--- the browser's "Local State" file. Profile support is currently limited to
--- Chrome (flatpak on Linux, system install on Linux/macOS); other engines
--- can be added here.
-local function resolve_profile_dir(spec, profile_name)
+-- the browser's "Local State" file (flatpak on Linux, system install on
+-- Linux/macOS).
+local function resolve_chrome_profile_dir(spec, profile_name)
 	local home = os.getenv("HOME")
 	if not home then
 		return nil, "HOME is not set"
@@ -37,13 +57,56 @@ local function resolve_profile_dir(spec, profile_name)
 	return nil, "profile '" .. profile_name .. "' not found in " .. local_state
 end
 
-local function is_chrome(spec)
+local function firefox_profiles_ini(spec)
+	local home = os.getenv("HOME")
+	if not home then
+		return nil
+	end
+	-- Firefox moved to XDG dirs (~/.config/mozilla/firefox) on Linux; older
+	-- installs and flatpaks may still use ~/.mozilla/firefox. Check both.
+	local candidates = {}
 	local app = spec:match("^flatpak:(.+)$")
 	if app then
-		return app == "com.google.Chrome"
+		local base = file.join_path(home, ".var/app", app)
+		table.insert(candidates, file.join_path(base, "config/mozilla/firefox/profiles.ini"))
+		table.insert(candidates, file.join_path(base, ".mozilla/firefox/profiles.ini"))
+	elseif RUNTIME.osType == "darwin" then
+		table.insert(candidates, file.join_path(home, "Library/Application Support/Firefox/profiles.ini"))
+	else
+		table.insert(candidates, file.join_path(home, ".config/mozilla/firefox/profiles.ini"))
+		table.insert(candidates, file.join_path(home, ".mozilla/firefox/profiles.ini"))
 	end
-	local base = spec:match("([^/\\]+)$") or spec
-	return base:lower():find("chrome", 1, true) ~= nil
+	for _, path in ipairs(candidates) do
+		if file.exists(path) then
+			return path
+		end
+	end
+	return candidates[1]
+end
+
+-- Firefox launches profiles by name (-P), so resolution only validates that
+-- a [Profile*] section with the given Name exists in profiles.ini.
+local function firefox_profile_exists(ini_path, profile_name)
+	if not file.exists(ini_path) then
+		return false, "no profile state at " .. ini_path
+	end
+	local ok, content = pcall(file.read, ini_path)
+	if not ok then
+		return false, "failed to read " .. ini_path
+	end
+	local in_profile = false
+	for line in content:gmatch("[^\r\n]+") do
+		local section = line:match("^%s*%[(.+)%]%s*$")
+		if section then
+			in_profile = section:match("^Profile") ~= nil
+		elseif in_profile then
+			local name = line:match("^%s*Name%s*=%s*(.-)%s*$")
+			if name == profile_name then
+				return true, nil
+			end
+		end
+	end
+	return false, "profile '" .. profile_name .. "' not found in " .. ini_path
 end
 
 function PLUGIN:MiseEnv(ctx)
@@ -73,15 +136,30 @@ function PLUGIN:MiseEnv(ctx)
 	if spec and spec ~= "" then
 		set("MISE_BROWSER", spec)
 		set("BROWSER", "mise-browser-wrapper")
+		local eng = engine(spec)
+		if eng then
+			set("MISE_BROWSER_ENGINE", eng)
+		end
 		if profile and profile ~= "" then
 			set("MISE_BROWSER_PROFILE", profile)
-			if is_chrome(spec) then
-				local dir, err = resolve_profile_dir(spec, profile)
+			if eng == "chrome" then
+				local dir, err = resolve_chrome_profile_dir(spec, profile)
 				if dir then
 					set("MISE_BROWSER_PROFILE_DIR", dir)
 				else
 					-- Defer the failure to open time so a bad profile does
 					-- not break `mise env` / shell activation.
+					set("MISE_BROWSER_PROFILE_ERROR", err)
+				end
+			elseif eng == "firefox" then
+				local ini = firefox_profiles_ini(spec)
+				local ok, err
+				if ini then
+					ok, err = firefox_profile_exists(ini, profile)
+				else
+					ok, err = false, "HOME is not set"
+				end
+				if not ok then
 					set("MISE_BROWSER_PROFILE_ERROR", err)
 				end
 			end

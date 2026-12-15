@@ -11,11 +11,11 @@ browser. Outside the project, nothing changes.
 
 ## Platform support
 
-| Platform | Opener shim | `$BROWSER` | Chrome profiles | flatpak specs |
-| -------- | ----------- | ---------- | --------------- | ------------- |
-| Linux    | `xdg-open`  | yes        | flatpak + system Chrome | yes   |
-| macOS    | `open`      | yes        | system Chrome   | —             |
-| Windows  | — (TODO)    | — (TODO)   | — (TODO)        | —             |
+| Platform | Opener shim | `$BROWSER` | Profiles            | flatpak specs |
+| -------- | ----------- | ---------- | ------------------- | ------------- |
+| Linux    | `xdg-open`  | yes        | Chrome + Firefox (flatpak & system) | yes |
+| macOS    | `open`      | yes        | Chrome + Firefox (system) | —       |
+| Windows  | — (TODO)    | — (TODO)   | — (TODO)            | —             |
 
 Requirements: a recent mise with environment-plugin support (`mise --version`; tested with
 2026.12.6); `flatpak` and `xdg-utils` on Linux for flatpak specs. On Windows the plugin is
@@ -50,11 +50,13 @@ browser = "https://github.com/Br0kenByDes1gn/mise-browser"
 _.browser = { browser = "flatpak:com.google.Chrome", profile = "work" }
 ```
 
-`profile` is the Chrome profile's **display name** — the name shown in the profile picker
-(avatar icon in the toolbar) or at `chrome://settings/manageProfile`, e.g. `Work` or `Personal`.
-It is not the profile directory (`Default`, `Profile 3`); the plugin resolves the name to the
-directory from the browser's `Local State`. The profile must already exist — create it in
-Chrome via the profile picker → **Add**.
+`profile` is the browser profile's **display name**. In Chrome it is the name shown in the
+profile picker (avatar icon in the toolbar) or at `chrome://settings/manageProfile`, e.g.
+`Work` or `Personal`; it is not the profile directory (`Default`, `Profile 3`) — the plugin
+resolves the name to the directory from the browser's `Local State`. In Firefox it is the
+profile name shown in `about:profiles` (case-sensitive), e.g. `default-release`. The profile
+must already exist — create it in Chrome via the profile picker → **Add**, or in Firefox via
+`about:profiles` → **Create a New Profile**.
 
 Shorthand (no profile):
 
@@ -76,6 +78,15 @@ macOS — point at the browser binary inside the app bundle:
 ```toml
 [env]
 _.browser = { browser = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", profile = "work" }
+```
+
+Firefox — flatpak or system, same `profile` option:
+
+```toml
+[env]
+_.browser = { browser = "flatpak:org.mozilla.firefox", profile = "work" }
+# or system: _.browser = { browser = "/usr/bin/firefox", profile = "work" }
+# macOS:   _.browser = { browser = "/Applications/Firefox.app/Contents/MacOS/firefox", profile = "work" }
 ```
 
 ### Config via any mise env mechanism
@@ -104,13 +115,14 @@ Define the vars **before** the `_.browser` directive — hooks see the env built
 | Directive option | Env var                 | Meaning                                                        |
 | ---------------- | ----------------------- | -------------------------------------------------------------- |
 | `browser`        | `MISE_BROWSER`          | `flatpak:<app-id>` or an executable path/command               |
-| `profile`        | `MISE_BROWSER_PROFILE`  | Chrome profile display name (flatpak/system Chrome, for now)   |
+| `profile`        | `MISE_BROWSER_PROFILE`  | Chrome/Firefox profile name (for now)                        |
 
 Exported by the plugin when a browser is configured:
 
 | Var                          | Value                                             |
 | ---------------------------- | ------------------------------------------------- |
 | `BROWSER`                    | `mise-browser-wrapper`                            |
+| `MISE_BROWSER_ENGINE`        | `chrome` or `firefox`, when recognized            |
 | `MISE_BROWSER_PROJECT_ROOT`  | project config root (used for file forwarding)    |
 | `MISE_BROWSER_PROFILE_DIR`   | resolved Chrome profile directory (e.g. `Profile 1`) |
 
@@ -123,15 +135,22 @@ Exported by the plugin when a browser is configured:
   present (e.g. `open -a Safari <url>` keeps your explicit app choice). With no `MISE_BROWSER`
   set, both are pure pass-throughs.
 - `bin/mise-browser-wrapper` dispatches on the spec:
-  - `flatpak:<app-id>` (Linux only) — launches the flatpak detached with `--file-forwarding`.
-    For a single local file under the project root it forwards the whole project directory so
-    relative links (e.g. `../blobs`) resolve. With a profile, it passes `--profile-directory=`.
-  - anything else — `exec`s the executable with the original arguments, plus
-    `--profile-directory=` when a Chrome profile was resolved.
-- `hooks/mise_env.lua` resolves the Chrome profile name to a profile directory from
-  `Local State` at env-build time: `~/.var/app/<app>/config/google-chrome/Local State`
-  (Linux flatpak), `~/.config/google-chrome/Local State` (Linux system),
-  `~/Library/Application Support/Google/Chrome/Local State` (macOS). Resolution failures are
+  - `flatpak:<app-id>` (Linux only) — launches the flatpak detached with `--file-forwarding`
+    (`/app/bin/chrome` or `/app/bin/firefox` depending on the engine). For a single local file
+    under the project root it forwards the whole project directory so relative links
+    (e.g. `../blobs`) resolve.
+  - anything else — `exec`s the executable with the original arguments.
+  - Profile args follow the engine: Chrome gets `--profile-directory=<dir>`, Firefox gets
+    `-P <name>`.
+- `hooks/mise_env.lua` detects the engine from the spec and validates the profile at
+  env-build time: Chrome names are resolved to a profile directory from `Local State`
+  (`~/.var/app/<app>/config/google-chrome/Local State` for Linux flatpak,
+  `~/.config/google-chrome/Local State` for Linux system,
+  `~/Library/Application Support/Google/Chrome/Local State` for macOS); Firefox names are
+  checked against `profiles.ini` (`~/.var/app/<app>/config/mozilla/firefox/profiles.ini` for
+  flatpak, `~/.config/mozilla/firefox/profiles.ini` for Linux system, each falling back to the
+  legacy `.mozilla/firefox` location; `~/Library/Application Support/Firefox/profiles.ini`
+  for macOS). Resolution failures are
   deferred to open time (a bad profile does not break `mise env`).
 
 ## Limitations / future work
@@ -142,10 +161,8 @@ Exported by the plugin when a browser is configured:
   executable with a `%s` placeholder and forward slashes (Windows `Popen` runs without a
   shell, so script wrappers fail), plus profile resolution from
   `%LOCALAPPDATA%\Google\Chrome\User Data\Local State`.
-- Profile support currently covers Chrome only (flatpak `com.google.Chrome` on Linux, system
-  Chrome on Linux/macOS); the `Local State` paths and `/app/bin/chrome` binary are
-  Chrome-specific. Other Chromium flatpaks, Firefox, and other browsers can be added in the
-  hook + wrapper.
+- Profile support covers Chrome and Firefox. Other Chromium-based flatpaks (e.g. Brave,
+  Edge) use different `Local State` paths and can be added in the hook + wrapper.
 - Executable specs are a single command; arguments are not parsed from the spec.
 
 ## License
