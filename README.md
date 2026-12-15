@@ -25,14 +25,14 @@ mise plugins link browser /path/to/mise-browser
 Or install from GitHub:
 
 ```sh
-mise plugins install browser https://github.com/<user>/mise-browser
+mise plugins install browser https://github.com/Br0kenByDes1gn/mise-browser
 ```
 
 Or declare it per project:
 
 ```toml
 [plugins]
-browser = "https://github.com/<user>/mise-browser"
+browser = "https://github.com/Br0kenByDes1gn/mise-browser"
 ```
 
 ## Usage
