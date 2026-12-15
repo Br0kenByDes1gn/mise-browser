@@ -12,7 +12,6 @@ browser. Outside the project, nothing changes.
 
 - A recent mise with environment-plugin support (`mise --version`; tested with 2026.12.6)
 - Linux with `flatpak` (for `flatpak:` specs) and `xdg-utils` (`/usr/bin/xdg-open`)
-- No `jq` needed — profile lookup uses mise's built-in Lua `json`/`file` modules
 
 ## Install
 
