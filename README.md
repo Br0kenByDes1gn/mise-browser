@@ -147,3 +147,7 @@ Exported by the plugin when a browser is configured:
   Chrome-specific. Other Chromium flatpaks, Firefox, and other browsers can be added in the
   hook + wrapper.
 - Executable specs are a single command; arguments are not parsed from the spec.
+
+## License
+
+[MIT](LICENSE)
