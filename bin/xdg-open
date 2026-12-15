@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+self_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -n "${MISE_BROWSER:-}" ]]; then
+  for arg in "$@"; do
+    case "$arg" in
+      http://*|https://*|file://*|mailto:*|*.html|*.htm)
+        exec "$self_dir/mise-browser-wrapper" "$@" ;;
+    esac
+  done
+fi
+
+exec /usr/bin/xdg-open "$@"
