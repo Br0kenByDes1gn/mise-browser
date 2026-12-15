@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install mise
+        run: |
+          curl https://mise.run | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Link plugin
+        run: mise plugins link browser "$GITHUB_WORKSPACE"
+
+      - name: Syntax check scripts
+        run: |
+          bash -n bin/xdg-open
+          bash -n bin/mise-browser-wrapper
+          bash -n bin-darwin/open
+
+      - name: Fixture Local State
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            dir="$HOME/Library/Application Support/Google/Chrome"
+          else
+            dir="$HOME/.var/app/com.google.Chrome/config/google-chrome"
+          fi
+          mkdir -p "$dir"
+          printf '{"profile":{"info_cache":{"Profile 7":{"name":"ci-test-profile"}}}}' \
+            > "$dir/Local State"
+
+      - name: Assert env exports
+        run: |
+          mkdir -p "$RUNNER_TEMP/mb-ci" && cd "$RUNNER_TEMP/mb-ci"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            spec='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          else
+            spec='flatpak:com.google.Chrome'
+          fi
+          printf '[env]\n_.browser = { browser = "%s", profile = "ci-test-profile" }\n' "$spec" > mise.toml
+          mise trust
+          mise env -s bash > env.out
+          grep -q 'export BROWSER=mise-browser-wrapper' env.out
+          grep -q "export MISE_BROWSER_PROFILE_DIR='Profile 7'" env.out
+          grep -q "MISE_BROWSER_PROJECT_ROOT=$RUNNER_TEMP/mb-ci" env.out
+          mise exec -- which mise-browser-wrapper
+
+      - name: Assert bad profile defers to open time
+        run: |
+          mkdir -p "$RUNNER_TEMP/mb-bad" && cd "$RUNNER_TEMP/mb-bad"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            spec='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          else
+            spec='flatpak:com.google.Chrome'
+          fi
+          printf '[env]\n_.browser = { browser = "%s", profile = "no-such-profile" }\n' "$spec" > mise.toml
+          mise trust
+          mise env -s bash > env.out
+          grep -q 'MISE_BROWSER_PROFILE_ERROR' env.out
+          if mise exec -- mise-browser-wrapper https://example.com; then
+            echo "wrapper should have failed for a bad profile" >&2
+            exit 1
+          fi
+
+      - name: Assert pass-through when unconfigured
+        run: |
+          mkdir -p "$RUNNER_TEMP/mb-empty" && cd "$RUNNER_TEMP/mb-empty"
+          printf '[env]\n' > mise.toml
+          mise trust
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$(mise exec -- which open)" = /usr/bin/open
+          else
+            test "$(mise exec -- which xdg-open)" = /usr/bin/xdg-open
+          fi

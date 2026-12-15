@@ -5,17 +5,15 @@ set -euo pipefail
 
 spec="${MISE_BROWSER:-}"
 
-# Nothing configured -> behave like the system opener.
-if [[ -z "$spec" ]]; then
-  BROWSER= exec /usr/bin/xdg-open "$@"
-fi
-
-case "$spec" in
-  flatpak:*) ;;
-  *) exec "$spec" "$@" ;;
+case "$(uname -s)" in
+  Darwin) system_opener=/usr/bin/open ;;
+  *) system_opener=/usr/bin/xdg-open ;;
 esac
 
-flatpak_app="${spec#flatpak:}"
+# Nothing configured -> behave like the system opener.
+if [[ -z "$spec" ]]; then
+  BROWSER= exec "$system_opener" "$@"
+fi
 
 # Profile resolution happens in the plugin's MiseEnv hook; a resolution
 # failure is reported here, at open time.
@@ -23,6 +21,21 @@ if [[ -n "${MISE_BROWSER_PROFILE_ERROR:-}" ]]; then
   echo "mise-browser-wrapper: $MISE_BROWSER_PROFILE_ERROR" >&2
   exit 1
 fi
+
+case "$spec" in
+  flatpak:*)
+    if [[ "$(uname -s)" != Linux ]]; then
+      echo "mise-browser-wrapper: flatpak specs are Linux-only" >&2
+      exit 1
+    fi ;;
+  *)
+    if [[ -n "${MISE_BROWSER_PROFILE_DIR:-}" ]]; then
+      exec "$spec" --profile-directory="$MISE_BROWSER_PROFILE_DIR" "$@"
+    fi
+    exec "$spec" "$@" ;;
+esac
+
+flatpak_app="${spec#flatpak:}"
 
 chrome_args=()
 if [[ -n "${MISE_BROWSER_PROFILE_DIR:-}" ]]; then
@@ -67,7 +80,7 @@ if (( ${#locals[@]} == 1 )); then
     --branch=stable --arch=x86_64 --command=sh \
     --file-forwarding "$flatpak_app" \
     -c 'p=${1#file://}; shift; rel="$1"; shift; exec /app/bin/chrome "$@" "file://$p/$rel"' \
-    _ @@ "$share_root" @@ "$rel" "${chrome_args[@]}" \
+    _ @@ "$share_root" @@ "$rel" ${chrome_args[@]+"${chrome_args[@]}"} \
     >/dev/null 2>&1 &
 else
   forwarded=()
@@ -77,6 +90,6 @@ else
 
   setsid /usr/bin/flatpak run \
     --branch=stable --arch=x86_64 --command=/app/bin/chrome \
-    --file-forwarding "$flatpak_app" "${chrome_args[@]}" "${forwarded[@]}" \
+    --file-forwarding "$flatpak_app" ${chrome_args[@]+"${chrome_args[@]}"} ${forwarded[@]+"${forwarded[@]}"} \
     >/dev/null 2>&1 &
 fi

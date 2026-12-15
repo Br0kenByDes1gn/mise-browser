@@ -2,14 +2,23 @@ local file = require("file")
 local json = require("json")
 
 -- Resolve a Chrome profile display name to its profile directory key using
--- the flatpak app's "Local State" file. Profile support is currently limited
--- to the Chrome flatpak (com.google.Chrome); other engines can be added here.
-local function resolve_profile_dir(flatpak_app, profile_name)
+-- the browser's "Local State" file. Profile support is currently limited to
+-- Chrome (flatpak on Linux, system install on Linux/macOS); other engines
+-- can be added here.
+local function resolve_profile_dir(spec, profile_name)
 	local home = os.getenv("HOME")
 	if not home then
 		return nil, "HOME is not set"
 	end
-	local local_state = file.join_path(home, ".var/app", flatpak_app, "config/google-chrome/Local State")
+	local local_state
+	local app = spec:match("^flatpak:(.+)$")
+	if app then
+		local_state = file.join_path(home, ".var/app", app, "config/google-chrome/Local State")
+	elseif RUNTIME.osType == "darwin" then
+		local_state = file.join_path(home, "Library/Application Support/Google/Chrome/Local State")
+	else
+		local_state = file.join_path(home, ".config/google-chrome/Local State")
+	end
 	if not file.exists(local_state) then
 		return nil, "no profile state at " .. local_state
 	end
@@ -28,7 +37,24 @@ local function resolve_profile_dir(flatpak_app, profile_name)
 	return nil, "profile '" .. profile_name .. "' not found in " .. local_state
 end
 
+local function is_chrome(spec)
+	local app = spec:match("^flatpak:(.+)$")
+	if app then
+		return app == "com.google.Chrome"
+	end
+	local base = spec:match("([^/\\]+)$") or spec
+	return base:lower():find("chrome", 1, true) ~= nil
+end
+
 function PLUGIN:MiseEnv(ctx)
+	-- TODO(windows): no-op for now. Future support sets BROWSER directly to
+	-- the browser executable (+ profile args and a %s placeholder, forward
+	-- slashes): Windows Popen runs without a shell, so script wrappers fail,
+	-- and cmd.exe cannot activate mise at all.
+	if RUNTIME.osType == "windows" then
+		return {}
+	end
+
 	local opts = ctx.options or {}
 	if type(opts) == "string" then
 		opts = { browser = opts }
@@ -49,9 +75,8 @@ function PLUGIN:MiseEnv(ctx)
 		set("BROWSER", "mise-browser-wrapper")
 		if profile and profile ~= "" then
 			set("MISE_BROWSER_PROFILE", profile)
-			local app = spec:match("^flatpak:(.+)$")
-			if app then
-				local dir, err = resolve_profile_dir(app, profile)
+			if is_chrome(spec) then
+				local dir, err = resolve_profile_dir(spec, profile)
 				if dir then
 					set("MISE_BROWSER_PROFILE_DIR", dir)
 				else

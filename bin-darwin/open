@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+self_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+# Intercept bare URL-ish args only; flags (e.g. -a/-b) keep the user's
+# explicit app choice and fall through to the system opener.
+if [[ -n "${MISE_BROWSER:-}" && "${1:-}" != -* ]]; then
+  for arg in "$@"; do
+    case "$arg" in
+      http://*|https://*|file://*|mailto:*|*.html|*.htm)
+        exec "$self_dir/../bin/mise-browser-wrapper" "$@" ;;
+    esac
+  done
+fi
+
+exec /usr/bin/open "$@"

@@ -1,17 +1,25 @@
 # mise-browser
 
 A [mise environment plugin](https://mise.jdx.dev/env-plugin-development.html) that routes
-`xdg-open` and `$BROWSER` to a browser you choose **per project directory** — a flatpak app
-(e.g. Chrome with a specific profile) or a regular system executable.
+the system opener (`xdg-open` on Linux, `open` on macOS) and `$BROWSER` to a browser you
+choose **per project directory** — a flatpak app (e.g. Chrome with a specific profile) or a
+regular system executable.
 
 Inside a project that enables it, anything that opens a URL or HTML file (CLI tools,
-`python -m webbrowser`, `npm open`, scripts calling `xdg-open`, …) uses the configured
+`python -m webbrowser`, `npm open`, scripts calling `xdg-open`/`open`, …) uses the configured
 browser. Outside the project, nothing changes.
 
-## Requirements
+## Platform support
 
-- A recent mise with environment-plugin support (`mise --version`; tested with 2026.12.6)
-- Linux with `flatpak` (for `flatpak:` specs) and `xdg-utils` (`/usr/bin/xdg-open`)
+| Platform | Opener shim | `$BROWSER` | Chrome profiles | flatpak specs |
+| -------- | ----------- | ---------- | --------------- | ------------- |
+| Linux    | `xdg-open`  | yes        | flatpak + system Chrome | yes   |
+| macOS    | `open`      | yes        | system Chrome   | —             |
+| Windows  | — (TODO)    | — (TODO)   | — (TODO)        | —             |
+
+Requirements: a recent mise with environment-plugin support (`mise --version`; tested with
+2026.12.6); `flatpak` and `xdg-utils` on Linux for flatpak specs. On Windows the plugin is
+currently a no-op (see [Limitations / future work](#limitations--future-work)).
 
 ## Install
 
@@ -57,6 +65,13 @@ _.browser = { browser = "/usr/bin/chromium-browser" }
 # or: _.browser = "firefox"
 ```
 
+macOS — point at the browser binary inside the app bundle:
+
+```toml
+[env]
+_.browser = { browser = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", profile = "work" }
+```
+
 ### Config via any mise env mechanism
 
 The plugin reads the plain env vars `MISE_BROWSER` and `MISE_BROWSER_PROFILE`. Directive
@@ -83,7 +98,7 @@ Define the vars **before** the `_.browser` directive — hooks see the env built
 | Directive option | Env var                 | Meaning                                                        |
 | ---------------- | ----------------------- | -------------------------------------------------------------- |
 | `browser`        | `MISE_BROWSER`          | `flatpak:<app-id>` or an executable path/command               |
-| `profile`        | `MISE_BROWSER_PROFILE`  | Chrome profile display name (flatpak Chrome only, for now)     |
+| `profile`        | `MISE_BROWSER_PROFILE`  | Chrome profile display name (flatpak/system Chrome, for now)   |
 
 Exported by the plugin when a browser is configured:
 
@@ -95,22 +110,34 @@ Exported by the plugin when a browser is configured:
 
 ## How it works
 
-- `hooks/mise_path.lua` prepends the plugin's `bin/` to `PATH`.
-- `bin/xdg-open` shadows the system opener: URL-ish args (`http(s)://`, `file://`, `mailto:`,
-  `*.html`) go to `bin/mise-browser-wrapper`; everything else falls through to
-  `/usr/bin/xdg-open`. With no `MISE_BROWSER` set it is a pure pass-through.
+- `hooks/mise_path.lua` prepends the plugin's `bin/` to `PATH` (plus `bin-darwin/` on macOS).
+- `bin/xdg-open` (Linux) and `bin-darwin/open` (macOS) shadow the system opener: URL-ish args
+  (`http(s)://`, `file://`, `mailto:`, `*.html`) go to `bin/mise-browser-wrapper`; everything
+  else falls through to the real opener. The macOS shim also falls through when flags are
+  present (e.g. `open -a Safari <url>` keeps your explicit app choice). With no `MISE_BROWSER`
+  set, both are pure pass-throughs.
 - `bin/mise-browser-wrapper` dispatches on the spec:
-  - `flatpak:<app-id>` — launches the flatpak detached with `--file-forwarding`. For a single
-    local file under the project root it forwards the whole project directory so relative
-    links (e.g. `../blobs`) resolve. With a profile, it passes `--profile-directory=`.
-  - anything else — `exec`s the executable with the original arguments.
+  - `flatpak:<app-id>` (Linux only) — launches the flatpak detached with `--file-forwarding`.
+    For a single local file under the project root it forwards the whole project directory so
+    relative links (e.g. `../blobs`) resolve. With a profile, it passes `--profile-directory=`.
+  - anything else — `exec`s the executable with the original arguments, plus
+    `--profile-directory=` when a Chrome profile was resolved.
 - `hooks/mise_env.lua` resolves the Chrome profile name to a profile directory from
-  `$HOME/.var/app/<app>/config/google-chrome/Local State` at env-build time. Resolution
-  failures are deferred to open time (a bad profile does not break `mise env`).
+  `Local State` at env-build time: `~/.var/app/<app>/config/google-chrome/Local State`
+  (Linux flatpak), `~/.config/google-chrome/Local State` (Linux system),
+  `~/Library/Application Support/Google/Chrome/Local State` (macOS). Resolution failures are
+  deferred to open time (a bad profile does not break `mise env`).
 
 ## Limitations / future work
 
-- Profile support currently covers the Chrome flatpak (`com.google.Chrome`) only; the
-  `Local State` path and `/app/bin/chrome` binary are Chrome-specific. Other Chromium
-  flatpaks, Firefox, and system-browser profiles can be added in the hook + wrapper.
+- **Windows (TODO)**: the plugin is a no-op there today. Per-project interception is not
+  possible (`start` is a cmd builtin, GUI apps use ShellExecute), and cmd.exe cannot activate
+  mise. The viable design is `$BROWSER`-only routing: set `BROWSER` directly to the browser
+  executable with a `%s` placeholder and forward slashes (Windows `Popen` runs without a
+  shell, so script wrappers fail), plus profile resolution from
+  `%LOCALAPPDATA%\Google\Chrome\User Data\Local State`.
+- Profile support currently covers Chrome only (flatpak `com.google.Chrome` on Linux, system
+  Chrome on Linux/macOS); the `Local State` paths and `/app/bin/chrome` binary are
+  Chrome-specific. Other Chromium flatpaks, Firefox, and other browsers can be added in the
+  hook + wrapper.
 - Executable specs are a single command; arguments are not parsed from the spec.
